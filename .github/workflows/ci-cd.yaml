@@ -1,0 +1,108 @@
+name: CI/CD - Build, Deploy, Rollback, Notify
+
+# Multi-branch + manual deployments.
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - "app/**"
+      - "helm/**"
+      - ".github/workflows/ci-cd.yaml"
+  workflow_dispatch:
+    inputs:
+      users:
+        description: "Comma-separated tenants to deploy (default all)"
+        default: "user1,user2,user3"
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}/tenant-web-app
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1) Build and push the Docker image (tagged with the commit SHA + branch).
+  # ---------------------------------------------------------------------------
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute image tag
+        id: meta
+        run: echo "image_tag=${GITHUB_REF_NAME}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ./app
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.image_tag }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+
+  # ---------------------------------------------------------------------------
+  # 2) Deploy each tenant into its own namespace (matrix = multi-user).
+  #    Rollback automatically on failure, then publish a Kafka event.
+  # ---------------------------------------------------------------------------
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        user: [user1, user2, user3]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.15.2
+
+      - name: Configure kubeconfig
+        run: |
+          mkdir -p "$HOME/.kube"
+          echo "${{ secrets.KUBE_CONFIG }}" | base64 -d > "$HOME/.kube/config"
+          chmod 600 "$HOME/.kube/config"
+
+      - name: Deploy with Helm (atomic = auto-rollback on failure)
+        id: deploy
+        run: |
+          helm upgrade --install ${{ matrix.user }} helm/tenant-website \
+            -f helm/tenant-website/values-${{ matrix.user }}.yaml \
+            --namespace ${{ matrix.user }} --create-namespace \
+            --set image.repository=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }} \
+            --set image.tag=${{ needs.build.outputs.image_tag }} \
+            --set app.version=${{ needs.build.outputs.image_tag }} \
+            --atomic --timeout 3m --wait
+
+      - name: Rollback on failure
+        if: failure() && steps.deploy.outcome == 'failure'
+        run: |
+          echo "Deploy failed for ${{ matrix.user }} - rolling back to previous revision"
+          helm rollback ${{ matrix.user }} 0 --namespace ${{ matrix.user }} --wait || \
+            echo "No previous revision to roll back to (first install)."
+
+      - name: Publish deployment event to Kafka
+        if: success()
+        env:
+          KAFKA_BROKERS: ${{ secrets.KAFKA_BROKERS }}
+          KAFKA_TOPIC: website-events
+          TENANT: ${{ matrix.user }}
+          APP_VERSION: ${{ needs.build.outputs.image_tag }}
+          EVENT_TYPE: WebsiteDeployed
+        run: |
+          npm --prefix app install --omit=dev --silent
+          node scripts/publish-event.js

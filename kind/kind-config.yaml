@@ -1,0 +1,18 @@
+# kind cluster for the multi-tenant demo.
+#
+# NOTE: In a rootless Docker/Podman environment the cluster cannot bind host
+# ports 80/443, so we do NOT use extraPortMappings. Reach the ingress
+# controller with:  kubectl -n ingress-nginx port-forward svc/ingress-nginx-controller 8080:80
+# then curl with a Host header (see README / test steps).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: yotta
+nodes:
+  - role: control-plane
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "ingress-ready=true"
+  - role: worker

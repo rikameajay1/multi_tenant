@@ -1,0 +1,16 @@
+{
+  "name": "tenant-web-app",
+  "version": "1.0.0",
+  "description": "Sample multi-tenant web app that publishes WebsiteCreated events to Kafka",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "consumer": "node consumer.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "kafkajs": "^2.2.4",
+    "prom-client": "^15.1.3"
+  }
+}

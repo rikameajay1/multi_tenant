@@ -1,0 +1,25 @@
+# Minimal, laptop-friendly overrides for kube-prometheus-stack.
+# Keeps the footprint small for a local demo cluster.
+
+grafana:
+  adminPassword: admin
+  defaultDashboardsEnabled: true
+  service:
+    type: ClusterIP
+
+prometheus:
+  prometheusSpec:
+    # Scrape ServiceMonitors in every namespace, not just the release namespace.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    retention: 6h
+    resources:
+      requests:
+        cpu: 100m
+        memory: 400Mi
+      limits:
+        cpu: 500m
+        memory: 800Mi
+
+# Trim components that aren't needed for a small demo.
+alertmanager:
+  enabled: false

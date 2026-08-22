@@ -1,0 +1,95 @@
+# Default values for a single tenant website.
+# Each user overrides these with values-userN.yaml.
+
+# Tenant identity ------------------------------------------------------------
+tenant: user
+# Namespace the website runs in (isolated per tenant).
+namespace: user
+# Whether the chart should create the namespace (set false if managed elsewhere).
+createNamespace: true
+
+# Container image ------------------------------------------------------------
+image:
+  repository: ghcr.io/your-org/tenant-web-app
+  tag: latest
+  pullPolicy: IfNotPresent
+
+replicaCount: 2
+
+# App configuration (surfaced as env vars) -----------------------------------
+app:
+  websiteName: "user-site"
+  version: "1.0.0"
+  port: 8080
+
+# Kafka wiring for WebsiteCreated events -------------------------------------
+kafka:
+  brokers: "kafka.kafka.svc.cluster.local:9092"
+  topic: "website-events"
+
+# Resource requests/limits (also enforced by the namespace ResourceQuota) ----
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 300m
+    memory: 256Mi
+
+# Health probes --------------------------------------------------------------
+probes:
+  liveness:
+    path: /healthz
+    initialDelaySeconds: 5
+    periodSeconds: 10
+  readiness:
+    path: /readyz
+    initialDelaySeconds: 3
+    periodSeconds: 5
+
+# Dynamic domain mapping -----------------------------------------------------
+# The host is derived as <tenant>.<domainSuffix> unless ingress.host is set.
+ingress:
+  enabled: true
+  className: nginx
+  domainSuffix: example.com
+  host: ""            # optional explicit override, e.g. user1.example.com
+  tls:
+    enabled: true
+    clusterIssuer: letsencrypt-staging   # cert-manager ClusterIssuer name
+  annotations: {}
+
+# Horizontal Pod Autoscaler --------------------------------------------------
+hpa:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 60
+  targetMemoryUtilizationPercentage: 70
+
+# Namespace ResourceQuota (per-user hard caps) -------------------------------
+resourceQuota:
+  enabled: true
+  requestsCpu: "2"
+  requestsMemory: 2Gi
+  limitsCpu: "4"
+  limitsMemory: 4Gi
+  pods: "20"
+
+# PodDisruptionBudget --------------------------------------------------------
+pdb:
+  enabled: true
+  minAvailable: 1
+
+# NetworkPolicy --------------------------------------------------------------
+networkPolicy:
+  enabled: true
+  # Allow ingress traffic only from the ingress-nginx namespace.
+  ingressNamespaceLabel:
+    key: kubernetes.io/metadata.name
+    value: ingress-nginx
+
+# ServiceMonitor (Prometheus Operator) ---------------------------------------
+serviceMonitor:
+  enabled: true
+  interval: 15s

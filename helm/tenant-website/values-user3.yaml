@@ -1,0 +1,7 @@
+tenant: user3
+namespace: user3
+app:
+  websiteName: "User 3 Website"
+  version: "1.0.0"
+ingress:
+  host: user3.example.com

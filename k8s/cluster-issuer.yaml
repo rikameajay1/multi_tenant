@@ -1,0 +1,46 @@
+# cert-manager ClusterIssuers used by the tenant Ingress resources for automatic TLS.
+# Install cert-manager first:
+#   helm repo add jetstack https://charts.jetstack.io
+#   helm install cert-manager jetstack/cert-manager -n cert-manager --create-namespace --set crds.enabled=true
+#
+# Staging issuer: use while testing (Let's Encrypt staging has high rate limits,
+# but issues untrusted certs). Switch tenants to letsencrypt-prod once DNS + HTTP-01 works.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-staging
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    email: admin@example.com
+    privateKeySecretRef:
+      name: letsencrypt-staging-key
+    solvers:
+      - http01:
+          ingress:
+            class: nginx
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: admin@example.com
+    privateKeySecretRef:
+      name: letsencrypt-prod-key
+    solvers:
+      - http01:
+          ingress:
+            class: nginx
+---
+# Self-signed issuer: handy for a local cluster (kind/minikube/Docker Desktop)
+# where public ACME challenges cannot be solved. Point tenant values at this by
+# setting ingress.tls.clusterIssuer=selfsigned.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: selfsigned
+spec:
+  selfSigned: {}
