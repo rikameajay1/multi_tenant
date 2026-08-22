@@ -229,10 +229,56 @@ KAFKA_BROKERS=localhost:9092 npm run consumer
 | Observability | `k8s/monitoring/` |
 | Kafka integration | `kafka/`, `app/consumer.js`, `scripts/publish-event.js` |
 
+## Local testing on kind (verified)
+
+The whole stack was validated end-to-end on a local `kind` cluster. See
+`kind/kind-config.yaml`. Condensed steps:
+
+```bash
+kind create cluster --config kind/kind-config.yaml           # cluster "yotta"
+kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml
+helm install cert-manager jetstack/cert-manager -n cert-manager --create-namespace --set crds.enabled=true --version v1.16.2
+kubectl apply -f k8s/metrics-server.yaml                     # HPA metrics
+kubectl apply -f k8s/cluster-issuer.yaml                     # selfsigned issuer for local TLS
+kubectl apply -f kafka/kafka-k8s.yaml                        # single-node Kafka
+
+# Build + load the image into kind
+docker build -t tenant-web-app:local ./app
+docker save localhost/tenant-web-app:local -o /tmp/app.tar
+kind load image-archive /tmp/app.tar --name yotta
+
+# Deploy tenants (selfsigned TLS, local image, no ServiceMonitor CRD locally)
+for u in user1 user2 user3; do
+  helm upgrade --install $u helm/tenant-website -f helm/tenant-website/values-$u.yaml \
+    -n $u --create-namespace \
+    --set image.repository=localhost/tenant-web-app --set image.tag=local \
+    --set image.pullPolicy=IfNotPresent \
+    --set ingress.tls.clusterIssuer=selfsigned --set serviceMonitor.enabled=false --wait
+done
+
+# Access proof (no host ports 80/443 in rootless environments)
+kubectl -n ingress-nginx port-forward svc/ingress-nginx-controller 8443:443 &
+curl -sik --resolve user1.example.com:8443:127.0.0.1 https://user1.example.com:8443/
+```
+
+Local-cluster gotchas learned during testing:
+
+- **Rootless Docker/Podman** can't bind host ports 80/443, so `kind-config.yaml`
+  omits `extraPortMappings`; reach the ingress via `port-forward` and curl with
+  `--resolve` (HTTP :80 returns a 308 redirect to HTTPS).
+- On kind, `ingress.tls.clusterIssuer=selfsigned` and `serviceMonitor.enabled=false`
+  (no Prometheus Operator CRDs unless you install kube-prometheus-stack).
+- `kind load docker-image` can fail with the Podman provider; use
+  `docker save ... | kind load image-archive` instead.
+- HPA load must be generated **inside** the pod (loopback to `/load`) because the
+  NetworkPolicy correctly blocks traffic from namespaces other than `ingress-nginx`.
+
 ## Notes
 
 - The web app is intentionally minimal. A Python/Flask equivalent would drop in
   the same way: same env vars, same probe paths, same chart.
+- Kafka uses the official `apache/kafka` image (the older `bitnami/kafka:3.7`
+  tag was removed from Docker Hub).
 - Kafka failures never crash the web server; event publishing is best-effort.
 - For production, switch the ClusterIssuer to `letsencrypt-prod`, use a real
   registry, and back Kafka with a multi-node cluster.

@@ -1,0 +1,34 @@
+# Ephemeral in-cluster load generator for the HPA demo. Hammers user1's
+# CPU-burn endpoint via the ClusterIP service. Delete when done:
+#   kubectl delete -f k8s/loadgen.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loadgen
+  namespace: default
+  labels:
+    app: loadgen
+spec:
+  replicas: 6
+  selector:
+    matchLabels:
+      app: loadgen
+  template:
+    metadata:
+      labels:
+        app: loadgen
+    spec:
+      containers:
+        - name: loadgen
+          image: localhost/tenant-web-app:local
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - "while true; do wget -q -O /dev/null http://user1-web.user1.svc.cluster.local/load?ms=800 || true; done"
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 64Mi
